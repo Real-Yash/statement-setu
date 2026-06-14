@@ -19,6 +19,10 @@ tags:
   - tally
   - india
   - document-ai
+  - track:backyard
+  - sponsor:openbmb
+  - achievement:offgrid
+  - achievement:llama
 short_description: Bank statements to Tally vouchers in minutes
 ---
 
