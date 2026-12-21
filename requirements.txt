@@ -7,6 +7,12 @@ Pillow>=10.0
 reportlab>=4.0          # sample-statement generator
 lxml>=5.0               # XML validation in tests
 
+# --- Headless REST API + CLI client ---
+fastapi>=0.110
+uvicorn>=0.30
+python-multipart>=0.0.9
+httpx>=0.27
+
 # --- Models (OpenBMB MiniCPM-first) — used on the ZeroGPU Space ---
 # The app degrades gracefully to rules-only + pdfplumber if these are absent.
 # NOTE: ZeroGPU requires torch >= 2.8.0 (do NOT lower this pin).

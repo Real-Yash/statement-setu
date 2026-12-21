@@ -176,6 +176,34 @@ Pages on every push to `main` (set Pages source to **GitHub Actions** once in
 repo settings). Any static host works too — e.g. connect the repo to
 **Cloudflare Pages** with build command empty and output directory `web`.
 
+## REST API + CLI
+
+A headless wrapper around the same pipeline, useful for scripts and CLI testing:
+
+```bash
+uvicorn api:app --host 127.0.0.1 --port 8010
+```
+
+- `GET /health` — status check.
+- `POST /convert` — upload a PDF/JPG/PNG (`file`, optional `password` and
+  `use_model`). Returns a ZIP containing `statement.xml`, `tally.xml`,
+  `statement.xlsx`, `transactions.json` and `summary.json`.
+- `POST /convert/json` — same result as JSON (`xlsx_base64` for the workbook).
+
+Test it from the CLI:
+
+```bash
+python cli.py --sample                       # bundled sample -> ./converted/
+python cli.py --file statement.pdf --password secret --out ./result
+python cli.py --sample --json                # use /convert/json
+```
+
+Or with curl:
+
+```bash
+curl -F "file=@statement.pdf" http://127.0.0.1:8010/convert -o out.zip
+```
+
 ## Tests
 
 ```bash
