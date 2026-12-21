@@ -38,6 +38,18 @@ function shortBanner(text) {
     .replace(" (flagged below)", "");
 }
 
+function looksEncrypted(bytes) {
+  const head = bytes.subarray(0, Math.min(bytes.length, 200000));
+  return /\/Encrypt\b/.test(new TextDecoder("latin1").decode(head));
+}
+
+function revealPassword(message) {
+  document.querySelector('input[name="locked"][value="yes"]').checked = true;
+  $("passwordField").hidden = false;
+  $("password").focus();
+  setStatus(message, "error");
+}
+
 function enable(ready) {
   for (const id of ["applyBtn", "xmlBtn", "xlsxBtn", "tallyBtn"]) {
     $(id).disabled = !ready;
@@ -148,8 +160,12 @@ async function processFile() {
   showFile(name, bytes.length);
   renderPdf(bytes, name);
 
-  const pw = document.querySelector('input[name="locked"]:checked').value === "yes"
-    ? $("password").value : null;
+  const wantsPassword = document.querySelector('input[name="locked"]:checked').value === "yes";
+  if (looksEncrypted(bytes) && (!wantsPassword || !$("password").value.trim())) {
+    revealPassword("🔐 This PDF is password protected. Enter the password above, then click Extract again.");
+    return;
+  }
+  const pw = wantsPassword ? $("password").value : null;
   const py = state.py;
   try { py.FS.unlink("/tmp/input.pdf"); } catch (_) { /* new file */ }
   py.FS.writeFile("/tmp/input.pdf", bytes);
@@ -174,7 +190,12 @@ async function processFile() {
               `${data.meta.bank || "Unknown"} · ${secs}s`, "ok");
   } catch (err) {
     enable(false);
-    setStatus(`Extraction failed: ${err.message || err}`, "error");
+    const msg = String(err.message || err);
+    if (msg.includes("PASSWORD_REQUIRED") || msg.toLowerCase().includes("password")) {
+      revealPassword("🔐 Wrong or missing password. Enter the correct password above and click Extract again.");
+    } else {
+      setStatus(`Extraction failed: ${msg.split("\n")[0].slice(0, 300)}`, "error");
+    }
     console.error(err);
   }
 }

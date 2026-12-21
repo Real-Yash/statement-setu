@@ -38,7 +38,14 @@ def _pack(txns, meta, banner=None):
 
 def process(path, password=None):
     """Extract -> reconcile -> categorize (rules only, no model in browser)."""
-    txns, meta = extract(path, password=password)
+    try:
+        txns, meta = extract(path, password=password)
+    except Exception as exc:
+        msg = str(exc)
+        if ("password" in msg.lower() or "encrypt" in msg.lower()
+                or "decrypt" in msg.lower()):
+            raise ValueError("PASSWORD_REQUIRED") from exc
+        raise
     reconcile(txns)
     txns, _ = categorize(txns, use_model=False)
     return _pack(txns, meta)
