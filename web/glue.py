@@ -23,17 +23,25 @@ FIELDS = ("date", "narration", "ref_no", "debit", "credit", "balance",
           "category", "confidence", "flags", "voucher_type")
 
 
-def _pack(txns, meta, banner=None):
+def _pack(txns, meta, banner=None, account=None):
     if banner is None:
         banner = reconcile(txns)["banner"]
     return json.dumps({
         "transactions": [{k: t.get(k) for k in FIELDS} for t in txns],
         "meta": meta,
-        "xml": generate_statement_xml(txns, meta=meta),
+        "xml": generate_statement_xml(txns, meta=meta, account=account or {}),
         "tally": generate_tally_xml(txns),
         "stats": summary_stats(txns),
         "banner": banner,
     })
+
+
+def build_xml(txns, meta, account=None):
+    return generate_statement_xml(txns, meta=meta, account=account or {})
+
+
+def build_tally(txns):
+    return generate_tally_xml(txns)
 
 
 def process(path, password=None):
@@ -51,7 +59,7 @@ def process(path, password=None):
     return _pack(txns, meta)
 
 
-def refresh(txns, meta):
+def refresh(txns, meta, account=None):
     """Re-validate edited rows and rebuild the XML/Tally views."""
     for t in txns:
         t["flags"] = []
@@ -60,7 +68,7 @@ def refresh(txns, meta):
         t["voucher_type"] = voucher_type_for(
             t.get("debit"), t.get("credit"), t["category"])
     banner = reconcile(txns)["banner"]
-    return _pack(txns, meta, banner)
+    return _pack(txns, meta, banner, account)
 
 
 def export_excel(txns):

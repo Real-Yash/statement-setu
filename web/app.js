@@ -11,6 +11,7 @@ const MODULES = [
 const state = {
   py: null, ready: false, file: null, bytes: null, fileName: "",
   txns: [], meta: {}, xml: "", tally: "", categories: [], previewUrl: null,
+  account: { name: "", number: "" },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -99,10 +100,20 @@ await micropip.install(["pdfplumber==0.11.11"], deps=False)
 }
 
 /* ----------------------------------------------------------------- display */
+function renderAccount() {
+  const meta = state.meta || {};
+  $("bankName").textContent = meta.bank || "—";
+  $("statementPeriod").textContent =
+    meta.periodFrom || meta.periodTo
+      ? `${meta.periodFrom || "—"} → ${meta.periodTo || "—"}` : "—";
+  $("accountName").value = state.account.name || "";
+  $("accountNumber").value = state.account.number || meta.account || "";
+}
+
 function renderTable() {
   const body = $("txnTable").querySelector("tbody");
   if (!state.txns.length) {
-    body.innerHTML = '<tr><td colspan="6" class="empty">No transactions yet</td></tr>';
+    body.innerHTML = '<tr><td colspan="7" class="empty">No transactions yet</td></tr>';
     return;
   }
   body.innerHTML = state.txns.map((t, i) => {
@@ -114,6 +125,7 @@ function renderTable() {
     return `<tr>
       <td>${cell("date", t.date)}</td>
       <td>${cell("narration", t.narration)}</td>
+      <td>${cell("ref_no", t.ref_no)}</td>
       <td>${cell("debit", t.debit ?? "", "num")}</td>
       <td>${cell("credit", t.credit ?? "", "num")}</td>
       <td>${cell("balance", t.balance ?? "", "num")}</td>
@@ -181,6 +193,8 @@ async function processFile() {
     state.meta = data.meta;
     state.xml = data.xml;
     state.tally = data.tally;
+    state.account.number = data.meta.account || "";
+    renderAccount();
     renderTable();
     renderXml();
     enable(true);
@@ -212,12 +226,15 @@ async function applyEdits() {
     if (state.txns[i]) state.txns[i][field] = value;
   });
 
+  state.account.name = $("accountName").value.trim();
+  state.account.number = $("accountNumber").value.trim();
   const py = state.py;
   py.globals.set("TXNS_JSON", JSON.stringify(state.txns));
   py.globals.set("META_JSON", JSON.stringify(state.meta));
+  py.globals.set("ACCOUNT_JSON", JSON.stringify(state.account));
   try {
     const out = await py.runPythonAsync(
-      "glue.refresh(glue.json.loads(TXNS_JSON), glue.json.loads(META_JSON))");
+      "glue.refresh(glue.json.loads(TXNS_JSON), glue.json.loads(META_JSON), glue.json.loads(ACCOUNT_JSON))");
     const data = JSON.parse(out);
     state.txns = data.transactions;
     state.xml = data.xml;
@@ -242,13 +259,29 @@ function download(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function exportXml() {
+async function syncXmlOutputs() {
+  if (!state.ready || !state.txns.length) return;
+  const py = state.py;
+  state.account.name = $("accountName").value.trim();
+  state.account.number = $("accountNumber").value.trim();
+  py.globals.set("TXNS_JSON", JSON.stringify(state.txns));
+  py.globals.set("META_JSON", JSON.stringify(state.meta));
+  py.globals.set("ACCOUNT_JSON", JSON.stringify(state.account));
+  state.xml = await py.runPythonAsync(
+    "glue.build_xml(glue.json.loads(TXNS_JSON), glue.json.loads(META_JSON), glue.json.loads(ACCOUNT_JSON))");
+  state.tally = await py.runPythonAsync("glue.build_tally(glue.json.loads(TXNS_JSON))");
+  renderXml();
+}
+
+async function exportXml() {
+  await syncXmlOutputs();
   download(new Blob([state.xml], { type: "application/xml;charset=utf-8" }),
            "statement.xml");
   setExportStatus("✅ Statement XML downloaded.", "ok");
 }
 
-function exportTally() {
+async function exportTally() {
+  await syncXmlOutputs();
   download(new Blob([state.tally], { type: "application/xml;charset=utf-8" }),
            "tally_vouchers.xml");
   setExportStatus("✅ Tally XML downloaded.", "ok");

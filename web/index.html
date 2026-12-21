@@ -61,6 +61,22 @@
     <section class="section">
       <h2>Compare &amp; correct</h2>
       <p class="section-hint">Check each table row against the PDF. Edit a cell to fix it.</p>
+      <dl class="account-box">
+        <div class="account-item">
+          <dt>Bank</dt><dd id="bankName">—</dd>
+        </div>
+        <div class="account-item">
+          <dt>Account name</dt>
+          <dd><input id="accountName" class="account-input" placeholder="Enter name"></dd>
+        </div>
+        <div class="account-item">
+          <dt>Account number</dt>
+          <dd><input id="accountNumber" class="account-input" placeholder="Detected from PDF"></dd>
+        </div>
+        <div class="account-item">
+          <dt>Period</dt><dd id="statementPeriod">—</dd>
+        </div>
+      </dl>
       <div class="workspace">
         <div class="pane">
           <h3>📄 Original PDF</h3>
@@ -70,11 +86,16 @@
           <h3>🧾 Extracted data — editable</h3>
           <div class="table-scroll">
             <table id="txnTable">
+              <colgroup>
+                <col style="width:96px"><col style="width:220px"><col style="width:78px">
+                <col style="width:84px"><col style="width:84px"><col style="width:92px">
+                <col style="width:170px">
+              </colgroup>
               <thead><tr>
-                <th>Date</th><th>Narration</th><th>Debit</th><th>Credit</th>
-                <th>Balance</th><th>Category</th>
+                <th>Date</th><th>Narration / Name</th><th>No.</th><th>Debit</th>
+                <th>Credit</th><th>Balance</th><th>Category</th>
               </tr></thead>
-              <tbody><tr><td colspan="6" class="empty">No transactions yet</td></tr></tbody>
+              <tbody><tr><td colspan="7" class="empty">No transactions yet</td></tr></tbody>
             </table>
           </div>
           <div class="pane-actions">
