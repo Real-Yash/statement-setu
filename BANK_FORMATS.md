@@ -59,6 +59,14 @@ suffixes (Dr = overdrawn, should be negative); some layouts print amounts before
 narration; older PDFs are scanned images; e-statements password-protected with
 the 16-digit account number or DOB (`DDMMYYYY`).
 
+### Jalgaon Janata/Janta Sahakari Bank (observed in a real statement)
+```
+Date | Scroll No | Particulars | Chq Ref | Debit | Credit | Balance | Br.
+```
+`Balance` carries a `Cr` suffix; a final `Total Debit/Credit` row is not a
+transaction. IFSC prefix `JJSB0`. Password appears in the filename
+(`... Pass <password>.PDF`).
+
 ## Common patterns across banks
 
 - **Money out / money in** may be called `Debit/Credit`, `Withdrawal/Deposit`,

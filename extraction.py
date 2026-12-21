@@ -96,7 +96,8 @@ def _is_header_or_total(cells):
     if joined.startswith("date") and "narration" in joined or "particulars" in joined:
         return True
     return any(k in joined for k in ("opening balance", "closing balance",
-                                     "carried forward", "page total", "grand total"))
+                                     "carried forward", "page total", "grand total",
+                                     "total debit", "total credit", "total debit/credit"))
 
 
 # --------------------------------------------------------------------------- #
@@ -129,6 +130,8 @@ BANK_MARKERS = {
     "Airtel Payments Bank": ("airtel payments bank",),
     "Bajaj Finserv": ("bajaj finserv", "bajaj finance"),
     "HDB Financial Services": ("hdb financial",),
+    "Jalgaon Janata Sahakari Bank": ("jalgaon janata sahakari",
+                                     "jalgaon janta sahakari"),
 }
 
 # IFSC prefixes are a strong signal: the header almost always prints one, and
@@ -156,6 +159,7 @@ BANK_IFSC = {
     "YESB": "Yes Bank",
     "FDRL": "Federal Bank",
     "AIRP": "Airtel Payments Bank",
+    "JJSB": "Jalgaon Janata Sahakari Bank",
 }
 
 
@@ -241,8 +245,8 @@ COLUMN_SYNONYMS = {
     "balance": ("balance", "closingbalance", "runningbalance", "bal",
                 "balanceamount", "outstanding"),
     "ref": ("ref", "refno", "referenceno", "reference", "refnum", "chqrefno",
-            "chequeno", "chqno", "chequerefno", "utr", "tranid",
-            "transactionid", "instrumentno", "instrno", "number"),
+            "chequeno", "chqno", "chqref", "chequerefno", "scrollno", "utr",
+            "tranid", "transactionid", "instrumentno", "instrno", "number"),
 }
 
 # Fallback for statements whose table has no recognizable header row.
