@@ -1,4 +1,5 @@
 /* StatementSetu browser app.
+ * Page 1: upload + password. Page 2: PDF vs table comparison + downloads.
  * All parsing/exporting happens in Pyodide; this file is only the UI layer.
  */
 
@@ -16,8 +17,14 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 
-function setStatus(text, kind = "") {
-  const el = $("status");
+function setUploadStatus(text, kind = "") {
+  const el = $("uploadStatus");
+  el.textContent = text;
+  el.className = "status" + (kind ? " " + kind : "");
+}
+
+function setResultStatus(text, kind = "") {
+  const el = $("resultStatus");
   el.textContent = text;
   el.className = "status" + (kind ? " " + kind : "");
 }
@@ -26,6 +33,13 @@ function setExportStatus(text, kind = "") {
   const el = $("exportStatus");
   el.textContent = text;
   el.className = "status" + (kind ? " " + kind : "");
+}
+
+function showPage(name) {
+  $("uploadPage").hidden = name !== "upload";
+  $("resultPage").hidden = name !== "result";
+  if (name === "upload") setUploadStatus(state.ready ? "Ready — choose a statement." : "Loading engine…",
+                                          state.ready ? "ok" : "");
 }
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => (
@@ -48,7 +62,7 @@ function revealPassword(message) {
   document.querySelector('input[name="locked"][value="yes"]').checked = true;
   $("passwordField").hidden = false;
   $("password").focus();
-  setStatus(message, "error");
+  setUploadStatus(message, "error");
 }
 
 function enable(ready) {
@@ -66,11 +80,11 @@ function showFile(name, bytes) {
 /* ------------------------------------------------------------------ engine */
 async function init() {
   try {
-    setStatus("Loading Python engine…");
+    setUploadStatus("Loading Python engine…");
     const py = await loadPyodide({ indexURL: PYODIDE_URL });
     state.py = py;
 
-    setStatus("Installing PDF libraries (first load only)…");
+    setUploadStatus("Installing PDF libraries (first load only)…");
     await py.loadPackage(["micropip"]);
     await py.runPythonAsync(`
 import micropip
@@ -78,7 +92,7 @@ await micropip.install(["pdfminer.six==20260107", "openpyxl"])
 await micropip.install(["pdfplumber==0.11.11"], deps=False)
 `);
 
-    setStatus("Loading statement parser…");
+    setUploadStatus("Loading statement parser…");
     py.FS.mkdir("/app");
     for (const name of MODULES) {
       const src = await (await fetch(`python/${name}`)).text();
@@ -91,10 +105,10 @@ await micropip.install(["pdfplumber==0.11.11"], deps=False)
     state.categories = JSON.parse(await py.runPythonAsync("glue.CATEGORIES_JSON"));
     state.ready = true;
     $("processBtn").disabled = false;
-    $("processBtn").textContent = "Extract → compare";
-    setStatus("Ready — choose a statement or a sample.", "ok");
+    $("processBtn").textContent = "Convert";
+    setUploadStatus("Ready — choose a statement.", "ok");
   } catch (err) {
-    setStatus(`Engine failed to load: ${err.message || err}`, "error");
+    setUploadStatus(`Engine failed to load: ${err.message || err}`, "error");
     console.error(err);
   }
 }
@@ -152,21 +166,13 @@ function renderPdf(bytes, name) {
 /* --------------------------------------------------------------- pipeline */
 async function processFile() {
   if (!state.ready) return;
-  const sample = $("sample").value;
   const file = state.file;
-  let bytes, name;
-
-  if (file) {
-    bytes = new Uint8Array(await file.arrayBuffer());
-    name = file.name;
-  } else if (sample) {
-    const res = await fetch(sample);
-    bytes = new Uint8Array(await res.arrayBuffer());
-    name = sample.split("/").pop();
-  } else {
-    setStatus("Choose a PDF or pick a sample first.", "error");
+  if (!file) {
+    setUploadStatus("Choose a PDF to convert.", "error");
     return;
   }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const name = file.name;
   state.bytes = bytes;
   state.fileName = name;
   showFile(name, bytes.length);
@@ -174,7 +180,7 @@ async function processFile() {
 
   const wantsPassword = document.querySelector('input[name="locked"]:checked').value === "yes";
   if (looksEncrypted(bytes) && (!wantsPassword || !$("password").value.trim())) {
-    revealPassword("🔐 This PDF is password protected. Enter the password above, then click Extract again.");
+    revealPassword("🔐 This PDF is password protected. Enter the password above, then click Convert again.");
     return;
   }
   const pw = wantsPassword ? $("password").value : null;
@@ -183,7 +189,7 @@ async function processFile() {
   py.FS.writeFile("/tmp/input.pdf", bytes);
   py.globals.set("PW_JSON", JSON.stringify(pw));
 
-  setStatus("Extracting transactions…");
+  setUploadStatus("Extracting transactions…");
   const t0 = performance.now();
   try {
     const out = await py.runPythonAsync(
@@ -200,15 +206,17 @@ async function processFile() {
     enable(true);
     setExportStatus("");
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
-    setStatus(`${data.transactions.length} txns · ${shortBanner(data.banner)} · ` +
-              `${data.meta.bank || "Unknown"} · ${secs}s`, "ok");
+    setResultStatus(
+      `${data.transactions.length} txns · ${shortBanner(data.banner)} · ` +
+      `${data.meta.bank || "Unknown"} · ${secs}s`, "ok");
+    showPage("result");
   } catch (err) {
     enable(false);
     const msg = String(err.message || err);
     if (msg.includes("PASSWORD_REQUIRED") || msg.toLowerCase().includes("password")) {
-      revealPassword("🔐 Wrong or missing password. Enter the correct password above and click Extract again.");
+      revealPassword("🔐 Wrong or missing password. Enter the correct password above and click Convert again.");
     } else {
-      setStatus(`Extraction failed: ${msg.split("\n")[0].slice(0, 300)}`, "error");
+      setUploadStatus(`Conversion failed: ${msg.split("\n")[0].slice(0, 300)}`, "error");
     }
     console.error(err);
   }
@@ -241,9 +249,9 @@ async function applyEdits() {
     state.tally = data.tally;
     renderTable();
     renderXml();
-    setStatus(`✅ Applied · ${shortBanner(data.banner)}`, "ok");
+    setResultStatus(`✅ Applied · ${shortBanner(data.banner)}`, "ok");
   } catch (err) {
-    setStatus(`Could not apply edits: ${err.message || err}`, "error");
+    setResultStatus(`Could not apply edits: ${err.message || err}`, "error");
   }
 }
 
@@ -318,8 +326,8 @@ $("fileInput").addEventListener("change", (e) => {
   const file = e.target.files[0];
   if (!file) return;
   state.file = file;
-  $("sample").value = "";
   showFile(file.name, file.size);
+  setUploadStatus("Ready to convert.", "ok");
 });
 
 const dropzone = $("dropzone");
@@ -331,19 +339,12 @@ dropzone.addEventListener("drop", (e) => {
   const file = e.dataTransfer.files[0];
   if (!file) return;
   state.file = file;
-  $("sample").value = "";
   showFile(file.name, file.size);
-});
-
-$("sample").addEventListener("change", (e) => {
-  if (e.target.value) {
-    state.file = null;
-    $("fileInput").value = "";
-    $("fileInfo").textContent = `Sample: ${e.target.options[e.target.selectedIndex].text}`;
-  }
+  setUploadStatus("Ready to convert.", "ok");
 });
 
 $("processBtn").addEventListener("click", processFile);
+$("backBtn").addEventListener("click", () => showPage("upload"));
 $("applyBtn").addEventListener("click", applyEdits);
 $("xmlBtn").addEventListener("click", exportXml);
 $("xlsxBtn").addEventListener("click", exportExcel);

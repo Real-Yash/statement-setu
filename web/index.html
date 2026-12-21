@@ -12,27 +12,29 @@
     <header class="header">
       <div>
         <h1>StatementSetu</h1>
-        <p>Bank statement → verified XML / Excel. Runs entirely in your browser — no data leaves your device.</p>
+        <p>Bank statement → XML / Excel. Everything runs in your browser — no data leaves your device.</p>
       </div>
       <button id="infoBtn" class="icon-btn" title="How it works" aria-label="How it works">ℹ</button>
     </header>
 
     <div id="infoPanel" class="info-panel" hidden>
-      1. Choose a digital/text bank-statement PDF (or a sample). 2. Click
-      <strong>Extract → compare</strong>. 3. Check the table against the PDF on the
-      left; edit any cell and click <strong>Apply changes</strong>. 4. Download
-      Statement XML, Excel or Tally XML. Scanned statements are not supported in
-      the browser build.
+      1. Add a digital/text bank-statement PDF (and say whether it is password
+      protected). 2. Click <strong>Convert</strong>. 3. On the compare page,
+      check each table row against the PDF; edit a cell and click
+      <strong>Apply changes</strong>. 4. Download Statement XML, Excel or Tally
+      XML below. Scanned statements are not supported in the browser build.
     </div>
 
-    <section class="section">
-      <h2>Upload</h2>
+    <!-- PAGE 1: UPLOAD ------------------------------------------------- -->
+    <section id="uploadPage" class="page">
+      <h2>Upload statement</h2>
+      <p class="section-hint">Digital/text PDFs. Password-protected files are supported.</p>
       <div class="upload-grid">
         <div id="dropzone" class="dropzone">
           <div class="upload-icon">📄</div>
           <label class="choose-btn" for="fileInput">Choose PDF</label>
           <input id="fileInput" type="file" accept=".pdf,.png,.jpg,.jpeg" hidden>
-          <p class="hint">or drag &amp; drop a digital bank statement</p>
+          <p class="hint">or drag &amp; drop your statement here</p>
         </div>
         <div class="options">
           <fieldset class="field">
@@ -44,23 +46,23 @@
             PDF password
             <input id="password" type="password" placeholder="Enter password" autocomplete="off">
           </label>
-          <label class="field">
-            Or try a sample
-            <select id="sample">
-              <option value="">— none —</option>
-              <option value="samples/sample_digital.pdf">Sample 1 — digital PDF</option>
-            </select>
-          </label>
         </div>
       </div>
       <div id="fileInfo" class="file-info"></div>
       <button id="processBtn" class="btn primary" disabled>Loading engine…</button>
-      <div id="status" class="status"></div>
+      <div id="uploadStatus" class="status"></div>
     </section>
 
-    <section class="section">
-      <h2>Compare &amp; correct</h2>
-      <p class="section-hint">Check each table row against the PDF. Edit a cell to fix it.</p>
+    <!-- PAGE 2: COMPARE + DOWNLOAD ------------------------------------ -->
+    <section id="resultPage" class="page" hidden>
+      <div class="result-head">
+        <div>
+          <h2>Compare &amp; correct</h2>
+          <p id="resultStatus" class="status"></p>
+        </div>
+        <button id="backBtn" class="btn secondary small">← New statement</button>
+      </div>
+
       <dl class="account-box">
         <div class="account-item">
           <dt>Bank</dt><dd id="bankName">—</dd>
@@ -77,6 +79,7 @@
           <dt>Period</dt><dd id="statementPeriod">—</dd>
         </div>
       </dl>
+
       <div class="workspace">
         <div class="pane">
           <h3>📄 Original PDF</h3>
@@ -107,17 +110,17 @@
           </div>
         </div>
       </div>
-    </section>
 
-    <section class="section">
-      <h2>Export</h2>
-      <p class="section-hint">Downloads use the latest table values.</p>
-      <div class="export-row">
-        <button id="xmlBtn" class="btn primary" disabled>⬇️ Statement XML</button>
-        <button id="xlsxBtn" class="btn secondary" disabled>⬇️ Excel (.xlsx)</button>
-        <button id="tallyBtn" class="btn secondary" disabled>⬇️ Tally XML</button>
+      <div class="download-bar">
+        <h2>Download</h2>
+        <p class="section-hint">Exports use the latest table values.</p>
+        <div class="export-row">
+          <button id="xmlBtn" class="btn primary" disabled>⬇️ Statement XML</button>
+          <button id="xlsxBtn" class="btn secondary" disabled>⬇️ Excel (.xlsx)</button>
+          <button id="tallyBtn" class="btn secondary" disabled>⬇️ Tally XML</button>
+        </div>
+        <div id="exportStatus" class="status"></div>
       </div>
-      <div id="exportStatus" class="status"></div>
     </section>
 
     <footer>StatementSetu · client-side parsing with Pyodide · no server, no upload</footer>
