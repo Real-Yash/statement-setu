@@ -17,7 +17,9 @@ SAMPLES = os.path.join(ROOT, "samples")
 from categorize import categorize_rules, enforce_closed_set  # noqa: E402
 from constants import CATEGORY_SET, SUSPENSE  # noqa: E402
 from excel_export import write_excel  # noqa: E402
-from extraction import extract_from_pdf, parse_date  # noqa: E402
+from extraction import (DEFAULT_COLUMN_MAP, detect_bank, extract_from_pdf,  # noqa: E402
+                        map_columns, parse_date)
+from statement_xml import generate_statement_xml  # noqa: E402
 from tally_export import generate_tally_xml  # noqa: E402
 from validate import reconcile  # noqa: E402
 
@@ -135,3 +137,113 @@ def test_excel_export(truth, tmp_path):
     total_debit = sum(t["debit"] or 0 for t in truth)
     # totals row, Debit column (4)
     assert abs(ws.cell(row=ws.max_row, column=4).value - round(total_debit, 2)) < 0.01
+
+
+# 8. Bank detection ---------------------------------------------------------- #
+@pytest.mark.parametrize("header,expected", [
+    ("HDFC Bank Ltd — Account Statement", "HDFC Bank"),
+    ("ICICI BANK Account Statement", "ICICI Bank"),
+    ("AXIS BANK Statement of Account", "Axis Bank"),
+    ("STATE BANK STYLE DEMO — Account Statement", "State Bank of India"),
+])
+def test_detect_bank(header, expected):
+    assert detect_bank(header) == expected
+
+
+def test_detect_bank_unknown():
+    assert detect_bank("Some random document") == "Unknown"
+
+
+# 9. Multi-bank column mapping ------------------------------------------------ #
+@pytest.mark.parametrize("header,expected", [
+    (["Date", "Narration", "Ref No", "Debit", "Credit", "Balance"],
+     dict(DEFAULT_COLUMN_MAP)),
+    (["Txn Date", "Particulars", "Withdrawal", "Deposit", "Closing Balance"],
+     {"date": 0, "narration": 1, "debit": 2, "credit": 3, "balance": 4}),
+    (["Value Date", "Description", "Dr", "Cr", "Balance", "Ref"],
+     {"date": 0, "narration": 1, "debit": 2, "credit": 3, "balance": 4,
+      "ref": 5}),
+    (["DATE", "PARTICULARS", "DEBIT AMOUNT", "CREDIT AMOUNT", "BALANCE"],
+     {"date": 0, "narration": 1, "debit": 2, "credit": 3, "balance": 4}),
+])
+def test_column_mapping(header, expected):
+    assert map_columns(header) == expected
+
+
+def test_column_mapping_rejects_data_row():
+    assert map_columns(["01/04/2026", "SALARY CREDIT", "", "50000.00", "150000.00"]) == {}
+
+
+# 10. Generic Statement XML --------------------------------------------------- #
+def test_statement_xml_wellformed_and_complete(truth):
+    from lxml import etree
+    txns = [dict(t, category="Suspense / Unclassified", confidence=0.9,
+                 flags=["balance mismatch"]) for t in truth]
+    xml = generate_statement_xml(
+        txns,
+        meta={"bank": "HDFC Bank", "path": "text-layer", "engine": "pdfplumber",
+              "pages": 2, "account": "XXXX1234", "periodFrom": "2026-04-01",
+              "periodTo": "2026-04-30"},
+        account={"name": "Anil"},
+        generated_at="2026-12-21T00:00:00+00:00",
+    )
+    root = etree.fromstring(xml.encode("utf-8"))
+    assert root.get("currency") == "INR"
+    assert root.find("Source").get("bank") == "HDFC Bank"
+    acct = root.find("Account")
+    assert acct.get("name") == "Anil"
+    assert acct.get("number") == "XXXX1234"
+    assert acct.get("periodFrom") == "2026-04-01"
+    nodes = root.findall(".//Transaction")
+    assert len(nodes) == len(truth)
+    assert nodes[0].get("id") == "1"
+    assert nodes[0].findtext("Date") == truth[0]["date"]
+    assert nodes[0].findtext("Flags/Flag") == "balance mismatch"
+    summary = root.find("Summary")
+    assert summary.get("transactionCount") == str(len(truth))
+    assert summary.get("flaggedRows") == str(len(truth))
+
+
+def test_statement_xml_escapes_special_characters():
+    from lxml import etree
+    txns = [{"date": "2026-04-01", "narration": "ACME & Sons <invoice>"}]
+    xml = generate_statement_xml(txns, generated_at="2026-01-01T00:00:00+00:00")
+    root = etree.fromstring(xml.encode("utf-8"))
+    assert root.findtext(".//Narration") == "ACME & Sons <invoice>"
+
+
+# 11. UI-side verification flow ---------------------------------------------- #
+def test_process_file_returns_pdf_and_tabular_panels():
+    import app as ui
+    result = ui.process_file(os.path.join(SAMPLES, "sample_digital.pdf"),
+                             None, "No", "")
+    assert len(result) == 6
+    txns, table, status, meta, pages, xml = result
+    assert len(txns) == 40
+    assert len(pages) >= 1
+    assert pages[0].mode == "RGB"
+    assert list(table.columns) == ui.TABLE_COLS
+    assert len(table) == 40
+    assert "✅" in status
+    from lxml import etree
+    assert len(etree.fromstring(xml.encode("utf-8")).findall(".//Transaction")) == 40
+
+
+def test_password_toggle_no_ignores_stray_password():
+    import app as ui
+    result = ui.process_file(os.path.join(SAMPLES, "sample_digital.pdf"),
+                             None, "No", "wrong-password")
+    assert len(result[0]) == 40, "toggle=No must not attempt decryption"
+
+
+def test_apply_table_edits_updates_state_and_xml():
+    from validate import summary_stats
+    import app as ui
+    txns, table, _, meta, _, _ = ui.process_file(
+        os.path.join(SAMPLES, "sample_digital.pdf"), None, "No", "")
+    table.loc[0, "Credit"] = 45001.0
+    new_txns, new_table, msg, new_xml = ui.apply_table_edits(txns, table, meta)
+    assert new_txns[0]["credit"] == 45001.0
+    assert "<Credit>45001.00</Credit>" in new_xml
+    assert summary_stats(new_txns)["total_credit"] == 900564.0
+    assert "applied" in msg.lower()

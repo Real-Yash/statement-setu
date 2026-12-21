@@ -100,23 +100,164 @@ def _is_header_or_total(cells):
 
 
 # --------------------------------------------------------------------------- #
+# Bank detection + header-driven column mapping (multi-bank support)
+# --------------------------------------------------------------------------- #
+# Markers are matched against the FIRST part of the document only: later pages
+# contain narration text that frequently mentions other banks' IFSCs.
+BANK_MARKERS = {
+    "State Bank of India": ("state bank of india", "state bank", "sbi"),
+    "HDFC Bank": ("hdfc bank",),
+    "ICICI Bank": ("icici bank",),
+    "Axis Bank": ("axis bank",),
+    "Kotak Mahindra Bank": ("kotak mahindra", "kotak bank"),
+    "Punjab National Bank": ("punjab national bank", "pnb"),
+    "Bank of Baroda": ("bank of baroda", "baroda"),
+    "Canara Bank": ("canara bank",),
+    "Union Bank of India": ("union bank of india", "union bank"),
+    "IndusInd Bank": ("indusind bank",),
+    "IDBI Bank": ("idbi bank",),
+    "Yes Bank": ("yes bank",),
+    "Federal Bank": ("federal bank",),
+}
+
+
+def detect_bank(text):
+    """Guess the issuing bank from the top of the statement.
+
+    Returns a human-readable bank name, or "Unknown" when no marker matches.
+    Only the first ~1200 characters are inspected to avoid false positives
+    from transaction narrations mentioning other banks.
+    """
+    if not text:
+        return "Unknown"
+    head = str(text)[:1200].lower()
+    best, best_hits = "Unknown", 0
+    for name, markers in BANK_MARKERS.items():
+        hits = sum(len(re.findall(r"\b" + re.escape(m) + r"\b", head))
+                   for m in markers)
+        if hits > best_hits:
+            best, best_hits = name, hits
+    return best
+
+
+def parse_account_info(text):
+    """Pull account number and statement period from the statement header."""
+    info = {}
+    if not text:
+        return info
+    head = str(text)[:1200]
+    m = re.search(r"account\s*(?:no\.?|number|#)?\s*[:\-]\s*"
+                  r"([A-Za-z0-9Xx*\-]{8,})", head)
+    if m:
+        info["account"] = m.group(1).strip()
+    m = re.search(r"period\s*[:\-]\s*(\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4})"
+                  r"\s*(?:to|-|–)\s*(\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4})",
+                  head, re.IGNORECASE)
+    if m:
+        start, end = parse_date(m.group(1)), parse_date(m.group(2))
+        if start:
+            info["periodFrom"] = start
+        if end:
+            info["periodTo"] = end
+    return info
+
+
+# Synonyms are normalized to lowercase alphanumeric before comparison.
+# Order within a field is priority order; the first matching field wins for a
+# given column. "Dr"/"Cr" style headers are covered by "debit"/"credit".
+COLUMN_SYNONYMS = {
+    "date": ("date", "txndate", "transactiondate", "valuedate",
+             "postingdate", "entrydate", "trdate"),
+    "narration": ("narration", "particulars", "description", "details",
+                  "transactionparticulars", "remarks"),
+    "debit": ("debit", "withdrawal", "withdrawals", "dr", "paid", "payment",
+              "debitamount", "withdrawalamount", "moneyout", "outward"),
+    "credit": ("credit", "deposit", "deposits", "cr", "received",
+               "creditamount", "depositamount", "moneyin", "inward"),
+    "balance": ("balance", "closingbalance", "runningbalance", "bal",
+                "balanceamount"),
+    "ref": ("ref", "refno", "referenceno", "reference", "refnum",
+            "chequeno", "chqno", "utr", "transactionid"),
+}
+
+# Fallback for statements whose table has no recognizable header row.
+DEFAULT_COLUMN_MAP = {"date": 0, "narration": 1, "ref": 2,
+                      "debit": 3, "credit": 4, "balance": 5}
+
+# Some banks (e.g. SBI) print only "Balance" in the table header and put a
+# value-date / blank column before the amounts. Their rows look like:
+#   date | value date | narration | - | debit | credit | balance
+# Infer that layout from the data itself when no header map is recognizable.
+WIDE_COLUMN_MAP = {"date": 0, "narration": 2, "debit": 4, "credit": 5,
+                   "balance": 6}
+
+
+def infer_wide_columns(table):
+    """Detect the 7-column date|value-date|narration|-|debit|credit|balance layout.
+
+    Returns WIDE_COLUMN_MAP if a data row matches, else {}. Purely structural —
+    no bank-name special-casing, so other statements with the same shape work.
+    """
+    for row in table:
+        cells = [(c or "").replace("\n", " ").strip() for c in row]
+        if len(cells) < 7 or not parse_date(cells[0]):
+            continue
+        if cells[3] not in ("", "-", "—"):
+            continue
+        balance = parse_amount(cells[6])
+        debit, credit = parse_amount(cells[4]), parse_amount(cells[5])
+        if balance is None or (debit is None and credit is None):
+            continue
+        return dict(WIDE_COLUMN_MAP)
+    return {}
+
+
+def map_columns(header_cells):
+    """Map field names -> column index for a table header row.
+
+    Returns an empty dict if the row does not look like a transaction header.
+    """
+    normalized = [re.sub(r"[^a-z0-9]", "", str(c or "").lower())
+                  for c in header_cells]
+    found = {}
+    for idx, name in enumerate(normalized):
+        if not name:
+            continue
+        for field, synonyms in COLUMN_SYNONYMS.items():
+            if field in found:
+                continue
+            for syn in synonyms:
+                if name == syn or (len(syn) >= 4 and syn in name):
+                    found[field] = idx
+                    break
+    # A real header needs a date plus at least two other known columns.
+    if "date" not in found or len(found) < 3:
+        return {}
+    return found
+
+
+# --------------------------------------------------------------------------- #
 # Digital PDF path (pdfplumber)
 # --------------------------------------------------------------------------- #
-def extract_from_pdf(path, max_pages=5):
+def extract_from_pdf(path, max_pages=None, password=None):
     """Extract transactions from a digital PDF using pdfplumber tables.
 
     Returns (transactions, meta). meta['path'] == 'text-layer'.
     Raises ValueError if the PDF has no usable text layer.
+    `password` unlocks encrypted PDFs; None means unencrypted.
     """
     import pdfplumber
 
     txns = []
     text_chars = 0
     pages_used = 0
-    with pdfplumber.open(path) as pdf:
-        for page in pdf.pages[:max_pages]:
+    page_texts = []
+    with pdfplumber.open(path, password=password) as pdf:
+        for page in (pdf.pages if max_pages is None else pdf.pages[:max_pages]):
             pages_used += 1
-            text_chars += len((page.extract_text() or ""))
+            txt = page.extract_text() or ""
+            page_texts.append(txt)
+            text_chars += len(txt)
             for table in (page.extract_tables() or []):
                 _rows_from_table(table, txns)
 
@@ -125,35 +266,51 @@ def extract_from_pdf(path, max_pages=5):
     if not txns:
         raise ValueError("Text layer present but no transaction table found.")
 
+    full_text = "\n".join(page_texts)
     meta = {"path": "text-layer", "pages": pages_used,
-            "engine": "pdfplumber", "gpu_used": False}
+            "engine": "pdfplumber", "gpu_used": False,
+            "file": os.path.basename(path),
+            "bank": detect_bank(full_text)}
+    meta.update(parse_account_info(full_text))
     return txns, meta
 
 
 def _rows_from_table(table, out):
-    """Turn one pdfplumber table into transaction dicts, appending to `out`."""
+    """Turn one pdfplumber table into transaction dicts, appending to `out`.
+
+    Column positions come from the table's header row when it is recognizable
+    (banks use different names/orders), and fall back to the legacy fixed
+    order date|narration|ref|debit|credit|balance when it is not.
+    """
     if not table or len(table) < 2:
         return
+    column_map = None
     for row in table:
         cells = [(c or "").replace("\n", " ").strip() for c in row]
+        if column_map is None:
+            detected = map_columns(cells) or infer_wide_columns(table)
+            if detected:
+                column_map = detected
+                if map_columns(cells):
+                    continue  # skip the real header row itself
+        row_map = column_map or DEFAULT_COLUMN_MAP
+
+        def cell(field):
+            idx = row_map.get(field)
+            return cells[idx] if idx is not None and idx < len(cells) else None
+
         if _is_header_or_total(cells):
             continue
-        date = parse_date(cells[0]) if cells else None
+        date = parse_date(cell("date"))
         if not date:
             continue  # not a transaction row
-        # Expected column order: date, narration, ref, debit, credit, balance
-        narration = cells[1] if len(cells) > 1 else ""
-        ref = cells[2] if len(cells) > 2 and cells[2] else None
-        debit = parse_amount(cells[3]) if len(cells) > 3 else None
-        credit = parse_amount(cells[4]) if len(cells) > 4 else None
-        balance = parse_amount(cells[5]) if len(cells) > 5 else None
         out.append({
             "date": date,
-            "narration": narration,
-            "ref_no": ref,
-            "debit": debit,
-            "credit": credit,
-            "balance": balance,
+            "narration": cell("narration") or "",
+            "ref_no": cell("ref") or None,
+            "debit": parse_amount(cell("debit")),
+            "credit": parse_amount(cell("credit")),
+            "balance": parse_amount(cell("balance")),
         })
 
 
@@ -197,12 +354,12 @@ def _load_vision():
     _VISION.update(model=model, processor=processor, id=model_id)
 
 
-def _pdf_to_images(path, max_pages=5):
+def _pdf_to_images(path, max_pages=None, password=None):
     """Render PDF pages to PIL images (for scanned PDFs)."""
     import pdfplumber
     images = []
-    with pdfplumber.open(path) as pdf:
-        for page in pdf.pages[:max_pages]:
+    with pdfplumber.open(path, password=password) as pdf:
+        for page in (pdf.pages if max_pages is None else pdf.pages[:max_pages]):
             images.append(page.to_image(resolution=150).original)
     return images
 
@@ -304,20 +461,44 @@ def _parse_model_json(text):
 
 
 # --------------------------------------------------------------------------- #
+# Display helper: render source pages for the side-by-side verification view
+# --------------------------------------------------------------------------- #
+def render_pdf_pages(path, max_pages=5, password=None, resolution=110):
+    """Return PIL images of the source document's pages (or a single image).
+
+    Used by the UI to show the original PDF next to the generated XML so the
+    user can eyeball every row. Rendering is done with pdfplumber/pypdfium2 --
+    no GPU and no OCR involved.
+    """
+    ext = os.path.splitext(path)[1].lower()
+    if ext == ".pdf":
+        import pdfplumber
+        images = []
+        with pdfplumber.open(path, password=password) as pdf:
+            for page in pdf.pages[:max_pages]:
+                images.append(page.to_image(resolution=resolution).original)
+        return images
+    if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff"):
+        from PIL import Image
+        return [Image.open(path).convert("RGB")]
+    return []
+
+
+# --------------------------------------------------------------------------- #
 # Top-level dispatcher
 # --------------------------------------------------------------------------- #
-def extract(path, max_pages=5):
+def extract(path, max_pages=None, password=None):
     """Auto-detect the right path for `path` (PDF or image) and extract.
 
-    Returns (transactions, meta).
+    Returns (transactions, meta). `password` unlocks encrypted PDFs.
     """
     ext = os.path.splitext(path)[1].lower()
     if ext == ".pdf":
         try:
-            return extract_from_pdf(path, max_pages=max_pages)
+            return extract_from_pdf(path, max_pages=max_pages, password=password)
         except ValueError:
             # scanned PDF: render pages and run vision
-            images = _pdf_to_images(path, max_pages=max_pages)
+            images = _pdf_to_images(path, max_pages=max_pages, password=password)
             return extract_from_images(images)
     elif ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff"):
         from PIL import Image

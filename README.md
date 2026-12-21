@@ -34,7 +34,8 @@ Small Chartered Accountant (CA) firms in India manually re-type client bank
 statements into Tally accounting software — a 2-hour job per statement.
 **StatementSetu** turns an uploaded bank statement (PDF or photo) into
 categorized, balance-reconciled, editable accounting entries and exports a
-**Tally-importable XML** + **Excel** file. The 2-hour job becomes ~5 minutes.
+bank-agnostic **Statement XML** (the primary XML output) plus a
+**Tally-importable XML** and an **Excel** file. The 2-hour job becomes ~5 minutes.
 
 > Built for **Anil, a CA in Kanpur 🇮🇳** — a real person with a real, boring,
 > error-prone task. (Backyard AI track.)
@@ -97,8 +98,34 @@ Upload (PDF/JPG/PNG)
   → Validation      : running-balance reconciliation + date/amount checks
   → Categorization  : rules layer first, MiniCPM text model for the rest
   → Review UI       : editable table; fix any category in seconds
-  → Export          : Tally XML (beta) + Excel (.xlsx) + summary stats
+  → Export          : Statement XML + Tally XML (beta) + Excel (.xlsx) + stats
 ```
+
+### Statement XML (primary output)
+
+A clean, bank-agnostic XML — one `<Transaction>` per row (`Date`, `Narration`,
+`Debit`, `Credit`, `Balance`, `Category`, `Confidence`, `Flags`) wrapped in
+`<Source>`, `<Account>` and `<Summary>` elements. All values are escaped by
+ElementTree, so it is always well-formed. It can be validated against a schema
+or transformed with XSLT. Optional **Account holder / label** and **Account
+number** fields in Step 1 are written to `<Account>`; the bank name, account
+number and statement period are auto-detected from the PDF header when present.
+
+### Multi-bank support
+
+Digital PDFs from different banks use different column names and orders. The
+extractor detects the issuing bank from the statement header and builds a
+**header-driven column map**, so all of these work:
+
+- `Date | Narration | Ref No | Debit | Credit | Balance`
+- `Txn Date | Particulars | Withdrawal | Deposit | Closing Balance`
+- `Value Date | Description | Dr | Cr | Balance | Ref`
+- `DATE | PARTICULARS | DEBIT AMOUNT | CREDIT AMOUNT | BALANCE`
+
+Statements with no recognizable header fall back to the legacy fixed column
+order. Drop real demo statements into the upload box to verify a specific
+bank's layout; add its header synsets to `COLUMN_SYNONYMS` in `extraction.py`
+if it uses unusual labels.
 
 ## Run locally
 
@@ -108,9 +135,22 @@ python samples/generate_samples.py   # builds the bundled sample statements
 python app.py                        # open the printed local URL
 ```
 
-Then click **"Try a bundled sample" → Sample 1 (digital PDF) → Process** to see a
-categorized, reconciled table in a couple of seconds and download Excel — no
-upload needed.
+Then pick **Sample 1 (digital PDF)** and click **Process** — no upload needed.
+
+### UI
+
+Minimal Midnight Blue theme (Linear/Raycast-inspired): `#080F1C` background,
+blue accents, thin borders, no gradients or glows. Compact header with ⚙ / ℹ
+panels, a drag-and-drop **Choose PDF** uploader with filename + size, a locked/
+unlocked toggle, a two-column **PDF | extracted data** workspace, and three
+export buttons with XML as the primary action.
+
+The page labels each step itself: **1 · Upload** (drop a PDF, answer
+**Password protected?** — the password box appears only on Yes, or pick a
+sample), **2 · Compare & correct** (**Original PDF** on the left, editable
+**Extracted data** table on the right — fix a cell and click **Apply changes**;
+raw XML is in the **Show generated XML** panel), and **3 · Download**
+(Statement XML, Excel, Tally XML — always from the latest table values).
 
 ## Tests
 
@@ -118,7 +158,7 @@ upload needed.
 pytest
 ```
 
-27 deterministic tests cover extraction (40/40 exact match vs ground truth),
+42 deterministic tests cover extraction (40/40 exact match vs ground truth),
 balance reconciliation (incl. corrupted-row detection), multi-format date
 parsing, the rules layer, the closed-set guarantee, well-formed balanced Tally
 XML, and the Excel export. Vision-extraction accuracy is checked manually against
@@ -132,6 +172,7 @@ app.py              Gradio UI + orchestration
 extraction.py       pdfplumber path + MiniCPM-V vision path
 categorize.py       rules dict + MiniCPM text-model batch call
 validate.py         balance reconciliation + date/amount checks
+statement_xml.py    bank-agnostic Statement XML export (primary output)
 tally_export.py     Tally import XML generation
 excel_export.py     openpyxl .xlsx export
 constants.py        closed ledger-category list + helpers
