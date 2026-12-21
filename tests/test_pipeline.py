@@ -174,6 +174,31 @@ def test_column_mapping_rejects_data_row():
     assert map_columns(["01/04/2026", "SALARY CREDIT", "", "50000.00", "150000.00"]) == {}
 
 
+@pytest.mark.parametrize("header,expected", [
+    ("AXIS BANK Statement IFSC UTIB0001234", "Axis Bank"),
+    ("State Bank of India IFSC SBIN0005411", "State Bank of India"),
+    ("HDFC BANK IFSC HDFC0001116", "HDFC Bank"),
+])
+def test_detect_bank_by_ifsc(header, expected):
+    assert detect_bank(header) == expected
+
+
+def test_amount_column_with_drcr_flag():
+    from extraction import _rows_from_table
+    header = ["Tran Date", "Chq No", "Particulars", "Amount(INR)",
+              "DR/CR", "Balance"]
+    assert map_columns(header)["amount"] == 3
+    assert map_columns(header)["drcr"] == 4
+    out = []
+    _rows_from_table([
+        header,
+        ["01-04-2026", "", "UPI payment", "1,000.00", "DR", "9,000.00"],
+        ["02-04-2026", "", "Salary credit", "2,000.00", "CR", "11,000.00"],
+    ], out)
+    assert out[0]["debit"] == 1000.0 and out[0]["credit"] is None
+    assert out[1]["credit"] == 2000.0 and out[1]["debit"] is None
+
+
 # 10. Generic Statement XML --------------------------------------------------- #
 def test_statement_xml_wellformed_and_complete(truth):
     from lxml import etree

@@ -79,18 +79,29 @@ the 16-digit account number or DOB (`DDMMYYYY`).
 | HDFC single-amount | Partial | Direction inferred from balance not implemented |
 | ICICI detailed | Works if header present | Leading `S No` breaks positional fallback; wrapped remarks; deposits-first variant |
 | Axis split Debit/Credit | Works | `Init. Br` ignored correctly; upward wrapping not stitched |
-| Axis Amount + DR/CR | **Does not work** | Direction flag column not read |
+| Axis Amount + DR/CR | Works (new) | — |
 | Kotak standard | Works | `(Cr)`/`(Dr)` balance sign not preserved |
-| PNB standard | Works if header present | Leading `Sl. No.` breaks positional fallback; `Dr` balance sign |
+| PNB standard | Works if header present | `Dr` balance sign |
 | Scanned / photographed | Gradio vision path only | Not available in browser build |
 
-## Modes to add
+## Already implemented (from this research)
 
-1. `table` — current header-driven table parser (default).
-2. `amount-flag` — one unsigned amount column plus a `DR`/`CR` direction column
-   (Axis, newer HDFC).
-3. `text` — borderless statements: reconstruct rows from text positions.
-4. `ocr` — scanned/image statements (vision model, GPU).
+- IFSC-prefix bank detection: `SBIN0`, `UTIB0`, `HDFC0`, `ICIC0`, `KKBK0`,
+  `PUNB0`, `BARB0`, `CNRB0`, `UBIN0`, `IDIB0`, `IDFB0`, etc. Detection looks
+  only **above** the transaction table so a `NEFT-HDFC...` narration cannot
+  mislabel an SBI statement.
+- Broader header vocabulary: serial/branch columns marked `ignore`, `Dr/Cr`
+  flag columns, single `Amount` columns, `Value Date`, `Paid In/Out`,
+  `Receipts/Payments`, `Chq Ref No`, `UTR`, `Tran ID`.
+- Single unsigned amount + `DR`/`CR` flag (or `CR`/`DR` suffix on the amount)
+  now maps to the correct debit/credit side.
 
-Plus cross-cutting fixes: continuation-line stitching, leading serial-column
-ignoring, and signed balance handling for `Dr`/`(Dr)` suffixes.
+## Modes still to add
+
+1. `text` — borderless statements: reconstruct rows from text positions.
+2. `ocr` — scanned/image statements (vision model, GPU).
+3. Balance-inference — single-amount statements with no direction flag and no
+   suffix (newer HDFC): infer side from the change in closing balance.
+
+Plus cross-cutting fixes: continuation-line stitching and signed balance
+handling for `Dr`/`(Dr)` suffixes.

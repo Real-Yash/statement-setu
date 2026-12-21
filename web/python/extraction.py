@@ -108,32 +108,88 @@ BANK_MARKERS = {
     "State Bank of India": ("state bank of india", "state bank", "sbi"),
     "HDFC Bank": ("hdfc bank",),
     "ICICI Bank": ("icici bank",),
-    "Axis Bank": ("axis bank",),
-    "Kotak Mahindra Bank": ("kotak mahindra", "kotak bank"),
+    "Axis Bank": ("axis bank", "axis account"),
+    "Kotak Mahindra Bank": ("kotak mahindra", "kotak bank", "kotak"),
     "Punjab National Bank": ("punjab national bank", "pnb"),
-    "Bank of Baroda": ("bank of baroda", "baroda"),
+    "Bank of Baroda": ("bank of baroda", "bankofbaroda", "baroda"),
     "Canara Bank": ("canara bank",),
     "Union Bank of India": ("union bank of india", "union bank"),
     "IndusInd Bank": ("indusind bank",),
     "IDBI Bank": ("idbi bank",),
     "Yes Bank": ("yes bank",),
     "Federal Bank": ("federal bank",),
+    "Bandhan Bank": ("bandhan bank", "bandhan"),
+    "Bank of India": ("bank of india",),
+    "Central Bank of India": ("central bank of india",),
+    "Indian Bank": ("indian bank", "allahabad bank"),
+    "Indian Overseas Bank": ("indian overseas bank",),
+    "IDFC FIRST Bank": ("idfc first", "idfc bank"),
+    "Punjab & Sind Bank": ("punjab & sind", "punjab and sind"),
+    "UCO Bank": ("uco bank",),
+    "Airtel Payments Bank": ("airtel payments bank",),
+    "Bajaj Finserv": ("bajaj finserv", "bajaj finance"),
+    "HDB Financial Services": ("hdb financial",),
+}
+
+# IFSC prefixes are a strong signal: the header almost always prints one, and
+# narration text deep in the statement is excluded from this check.
+# (Axis keeps its old UTI Bank prefix UTIB, IDBI/Indian Bank use IDIB, etc.)
+BANK_IFSC = {
+    "SBIN": "State Bank of India",
+    "HDFC": "HDFC Bank",
+    "ICIC": "ICICI Bank",
+    "UTIB": "Axis Bank",
+    "KKBK": "Kotak Mahindra Bank",
+    "PUNB": "Punjab National Bank",
+    "BARB": "Bank of Baroda",
+    "CNRB": "Canara Bank",
+    "UBIN": "Union Bank of India",
+    "IOBA": "Indian Overseas Bank",
+    "BKID": "Bank of India",
+    "CBIN": "Central Bank of India",
+    "IDIB": "Indian Bank",
+    "UCBA": "UCO Bank",
+    "PSIB": "Punjab & Sind Bank",
+    "IDFB": "IDFC FIRST Bank",
+    "BDBL": "Bandhan Bank",
+    "INDB": "IndusInd Bank",
+    "YESB": "Yes Bank",
+    "FDRL": "Federal Bank",
+    "AIRP": "Airtel Payments Bank",
 }
 
 
 def detect_bank(text):
     """Guess the issuing bank from the top of the statement.
 
-    Returns a human-readable bank name, or "Unknown" when no marker matches.
-    Only the first ~1200 characters are inspected to avoid false positives
-    from transaction narrations mentioning other banks.
+    Uses both bank-name markers and IFSC prefixes (e.g. SBIN0, UTIB0). Only
+    the first ~1200 characters are inspected to avoid false positives from
+    transaction narrations mentioning other banks.
     """
     if not text:
         return "Unknown"
-    head = str(text)[:1200].lower()
+    head = str(text)[:2000]
+    lower = head.lower()
+
+    # Only inspect text above the transaction table: narrations often contain
+    # other banks' IFSC codes (e.g. NEFT-HDFC0001234 in an SBI statement).
+    cuts = [lower.index(m) for m in
+            ("narration", "particulars", "transaction remarks", "txn date",
+             "withdrawal amt", "debit")
+            if m in lower]
+    header_part = head[:min(cuts)] if cuts else head[:1200]
+    head_lower = header_part.lower()
     best, best_hits = "Unknown", 0
+
+    # IFSC codes outweigh plain name mentions.
+    for prefix, name in BANK_IFSC.items():
+        if re.search(r"\b" + prefix + r"0\d", header_part.upper()):
+            hits = 3
+            if hits > best_hits:
+                best, best_hits = name, hits
+
     for name, markers in BANK_MARKERS.items():
-        hits = sum(len(re.findall(r"\b" + re.escape(m) + r"\b", head))
+        hits = sum(len(re.findall(r"\b" + re.escape(m) + r"\b", head_lower))
                    for m in markers)
         if hits > best_hits:
             best, best_hits = name, hits
@@ -166,18 +222,27 @@ def parse_account_info(text):
 # Order within a field is priority order; the first matching field wins for a
 # given column. "Dr"/"Cr" style headers are covered by "debit"/"credit".
 COLUMN_SYNONYMS = {
-    "date": ("date", "txndate", "transactiondate", "valuedate",
-             "postingdate", "entrydate", "trdate"),
+    # Non-financial columns that must not shift the amount mapping.
+    "ignore": ("slno", "srno", "sno", "serial", "branch", "initbr", "sol",
+               "code", "ratetype"),
+    "date": ("date", "dt", "txndate", "transactiondate", "valuedate",
+             "postingdate", "posteddate", "entrydate", "trdate"),
     "narration": ("narration", "particulars", "description", "details",
-                  "transactionparticulars", "remarks"),
-    "debit": ("debit", "withdrawal", "withdrawals", "dr", "paid", "payment",
-              "debitamount", "withdrawalamount", "moneyout", "outward"),
-    "credit": ("credit", "deposit", "deposits", "cr", "received",
-               "creditamount", "depositamount", "moneyin", "inward"),
+                  "remarks", "transactionparticulars", "transactionremarks",
+                  "transactiondetails"),
+    "drcr": ("drcr", "crdr", "direction", "transtype"),
+    "debit": ("debit", "withdrawal", "withdrawals", "withdr", "dr", "paid",
+              "payment", "payments", "paidout", "debitamount",
+              "withdrawalamount", "withdrawalamt", "moneyout", "outward"),
+    "credit": ("credit", "deposit", "deposits", "cr", "received", "receipt",
+               "receipts", "paidin", "creditamount", "depositamount",
+               "depositamt", "moneyin", "inward"),
+    "amount": ("amount", "amt", "amountinr", "transactionamount"),
     "balance": ("balance", "closingbalance", "runningbalance", "bal",
-                "balanceamount"),
-    "ref": ("ref", "refno", "referenceno", "reference", "refnum",
-            "chequeno", "chqno", "utr", "transactionid"),
+                "balanceamount", "outstanding"),
+    "ref": ("ref", "refno", "referenceno", "reference", "refnum", "chqrefno",
+            "chequeno", "chqno", "chequerefno", "utr", "tranid",
+            "transactionid", "instrumentno", "instrno", "number"),
 }
 
 # Fallback for statements whose table has no recognizable header row.
@@ -220,18 +285,22 @@ def map_columns(header_cells):
     normalized = [re.sub(r"[^a-z0-9]", "", str(c or "").lower())
                   for c in header_cells]
     found = {}
+    used = set()
     for idx, name in enumerate(normalized):
         if not name:
             continue
         for field, synonyms in COLUMN_SYNONYMS.items():
-            if field in found:
+            if field in found or idx in used:
                 continue
             for syn in synonyms:
                 if name == syn or (len(syn) >= 4 and syn in name):
                     found[field] = idx
+                    used.add(idx)
                     break
-    # A real header needs a date plus at least two other known columns.
-    if "date" not in found or len(found) < 3:
+    # A real header needs a date plus at least two other financial columns.
+    # "ignore" columns (Sl No, branch, ...) do not count.
+    real = [k for k in found if k != "ignore"]
+    if "date" not in found or len(real) < 3:
         return {}
     return found
 
@@ -304,12 +373,23 @@ def _rows_from_table(table, out):
         date = parse_date(cell("date"))
         if not date:
             continue  # not a transaction row
+        debit = parse_amount(cell("debit"))
+        credit = parse_amount(cell("credit"))
+        # Axis / newer HDFC print one unsigned Amount column plus a DR/CR flag.
+        # Direction may also be a suffix on the amount itself ("1,000.00 DR").
+        if debit is None and credit is None and "amount" in row_map:
+            amount_raw = cell("amount") or ""
+            flag = (cell("drcr") or "").upper()
+            if "CR" in flag or re.search(r"\bCR\b", amount_raw, re.IGNORECASE):
+                credit = parse_amount(amount_raw)
+            else:
+                debit = parse_amount(amount_raw)
         out.append({
             "date": date,
             "narration": cell("narration") or "",
             "ref_no": cell("ref") or None,
-            "debit": parse_amount(cell("debit")),
-            "credit": parse_amount(cell("credit")),
+            "debit": debit,
+            "credit": credit,
             "balance": parse_amount(cell("balance")),
         })
 
