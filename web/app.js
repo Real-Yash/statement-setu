@@ -1,0 +1,298 @@
+/* StatementSetu browser app.
+ * All parsing/exporting happens in Pyodide; this file is only the UI layer.
+ */
+
+const PYODIDE_URL = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
+const MODULES = [
+  "constants.py", "validate.py", "categorize.py", "extraction.py",
+  "statement_xml.py", "excel_export.py", "tally_export.py",
+];
+
+const state = {
+  py: null, ready: false, file: null, bytes: null, fileName: "",
+  txns: [], meta: {}, xml: "", tally: "", categories: [], previewUrl: null,
+};
+
+const $ = (id) => document.getElementById(id);
+
+function setStatus(text, kind = "") {
+  const el = $("status");
+  el.textContent = text;
+  el.className = "status" + (kind ? " " + kind : "");
+}
+
+function setExportStatus(text, kind = "") {
+  const el = $("exportStatus");
+  el.textContent = text;
+  el.className = "status" + (kind ? " " + kind : "");
+}
+
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => (
+  { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+));
+
+function shortBanner(text) {
+  return String(text || "")
+    .replace(" rows reconciled against printed balances", "")
+    .replace(" rows reconciled", "")
+    .replace(" (flagged below)", "");
+}
+
+function enable(ready) {
+  for (const id of ["applyBtn", "xmlBtn", "xlsxBtn", "tallyBtn"]) {
+    $(id).disabled = !ready;
+  }
+}
+
+function showFile(name, bytes) {
+  const kb = bytes < 1048576 ? `${Math.round(bytes / 1024)} KB`
+                             : `${(bytes / 1048576).toFixed(1)} MB`;
+  $("fileInfo").innerHTML = `<strong>${esc(name)}</strong> · ${kb}`;
+}
+
+/* ------------------------------------------------------------------ engine */
+async function init() {
+  try {
+    setStatus("Loading Python engine…");
+    const py = await loadPyodide({ indexURL: PYODIDE_URL });
+    state.py = py;
+
+    setStatus("Installing PDF libraries (first load only)…");
+    await py.loadPackage(["micropip"]);
+    await py.runPythonAsync(`
+import micropip
+await micropip.install(["pdfminer.six==20260107", "openpyxl"])
+await micropip.install(["pdfplumber==0.11.11"], deps=False)
+`);
+
+    setStatus("Loading statement parser…");
+    py.FS.mkdir("/app");
+    for (const name of MODULES) {
+      const src = await (await fetch(`python/${name}`)).text();
+      py.FS.writeFile(`/app/${name}`, src);
+    }
+    const glue = await (await fetch("glue.py")).text();
+    py.FS.writeFile("/app/glue.py", glue);
+    await py.runPythonAsync("import sys; sys.path.insert(0, '/app'); import glue");
+
+    state.categories = JSON.parse(await py.runPythonAsync("glue.CATEGORIES_JSON"));
+    state.ready = true;
+    $("processBtn").disabled = false;
+    $("processBtn").textContent = "Extract → compare";
+    setStatus("Ready — choose a statement or a sample.", "ok");
+  } catch (err) {
+    setStatus(`Engine failed to load: ${err.message || err}`, "error");
+    console.error(err);
+  }
+}
+
+/* ----------------------------------------------------------------- display */
+function renderTable() {
+  const body = $("txnTable").querySelector("tbody");
+  if (!state.txns.length) {
+    body.innerHTML = '<tr><td colspan="6" class="empty">No transactions yet</td></tr>';
+    return;
+  }
+  body.innerHTML = state.txns.map((t, i) => {
+    const opts = state.categories.map((c) =>
+      `<option value="${esc(c)}"${c === t.category ? " selected" : ""}>${esc(c)}</option>`
+    ).join("");
+    const cell = (field, value, cls = "") =>
+      `<input class="cell ${cls}" data-i="${i}" data-field="${field}" value="${esc(value ?? "")}">`;
+    return `<tr>
+      <td>${cell("date", t.date)}</td>
+      <td>${cell("narration", t.narration)}</td>
+      <td>${cell("debit", t.debit ?? "", "num")}</td>
+      <td>${cell("credit", t.credit ?? "", "num")}</td>
+      <td>${cell("balance", t.balance ?? "", "num")}</td>
+      <td><select class="cell" data-i="${i}" data-field="category">${opts}</select></td>
+    </tr>`;
+  }).join("");
+}
+
+function renderXml() {
+  $("xmlView").value = state.xml;
+}
+
+function renderPdf(bytes, name) {
+  if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
+  const ext = (name.split(".").pop() || "").toLowerCase();
+  const isImage = ["png", "jpg", "jpeg", "webp", "bmp", "tiff"].includes(ext);
+  const mime = isImage ? `image/${ext === "jpg" ? "jpeg" : ext}` : "application/pdf";
+  state.previewUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+  $("pdfBox").innerHTML = isImage
+    ? `<img src="${state.previewUrl}" alt="Statement image">`
+    : `<iframe src="${state.previewUrl}" title="PDF preview"></iframe>`;
+}
+
+/* --------------------------------------------------------------- pipeline */
+async function processFile() {
+  if (!state.ready) return;
+  const sample = $("sample").value;
+  const file = state.file;
+  let bytes, name;
+
+  if (file) {
+    bytes = new Uint8Array(await file.arrayBuffer());
+    name = file.name;
+  } else if (sample) {
+    const res = await fetch(sample);
+    bytes = new Uint8Array(await res.arrayBuffer());
+    name = sample.split("/").pop();
+  } else {
+    setStatus("Choose a PDF or pick a sample first.", "error");
+    return;
+  }
+  state.bytes = bytes;
+  state.fileName = name;
+  showFile(name, bytes.length);
+  renderPdf(bytes, name);
+
+  const pw = document.querySelector('input[name="locked"]:checked').value === "yes"
+    ? $("password").value : null;
+  const py = state.py;
+  try { py.FS.unlink("/tmp/input.pdf"); } catch (_) { /* new file */ }
+  py.FS.writeFile("/tmp/input.pdf", bytes);
+  py.globals.set("PW_JSON", JSON.stringify(pw));
+
+  setStatus("Extracting transactions…");
+  const t0 = performance.now();
+  try {
+    const out = await py.runPythonAsync(
+      'glue.process("/tmp/input.pdf", glue.json.loads(PW_JSON))');
+    const data = JSON.parse(out);
+    state.txns = data.transactions;
+    state.meta = data.meta;
+    state.xml = data.xml;
+    state.tally = data.tally;
+    renderTable();
+    renderXml();
+    enable(true);
+    setExportStatus("");
+    const secs = ((performance.now() - t0) / 1000).toFixed(1);
+    setStatus(`${data.transactions.length} txns · ${shortBanner(data.banner)} · ` +
+              `${data.meta.bank || "Unknown"} · ${secs}s`, "ok");
+  } catch (err) {
+    enable(false);
+    setStatus(`Extraction failed: ${err.message || err}`, "error");
+    console.error(err);
+  }
+}
+
+async function applyEdits() {
+  if (!state.ready || !state.txns.length) return;
+  document.querySelectorAll("#txnTable .cell").forEach((el) => {
+    const i = Number(el.dataset.i);
+    const field = el.dataset.field;
+    let value = el.value.trim();
+    if (["debit", "credit", "balance"].includes(field)) {
+      value = value === "" ? null : Number(value.replace(/,/g, ""));
+    }
+    if (state.txns[i]) state.txns[i][field] = value;
+  });
+
+  const py = state.py;
+  py.globals.set("TXNS_JSON", JSON.stringify(state.txns));
+  py.globals.set("META_JSON", JSON.stringify(state.meta));
+  try {
+    const out = await py.runPythonAsync(
+      "glue.refresh(glue.json.loads(TXNS_JSON), glue.json.loads(META_JSON))");
+    const data = JSON.parse(out);
+    state.txns = data.transactions;
+    state.xml = data.xml;
+    state.tally = data.tally;
+    renderTable();
+    renderXml();
+    setStatus(`✅ Applied · ${shortBanner(data.banner)}`, "ok");
+  } catch (err) {
+    setStatus(`Could not apply edits: ${err.message || err}`, "error");
+  }
+}
+
+/* ---------------------------------------------------------------- exports */
+function download(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportXml() {
+  download(new Blob([state.xml], { type: "application/xml;charset=utf-8" }),
+           "statement.xml");
+  setExportStatus("✅ Statement XML downloaded.", "ok");
+}
+
+function exportTally() {
+  download(new Blob([state.tally], { type: "application/xml;charset=utf-8" }),
+           "tally_vouchers.xml");
+  setExportStatus("✅ Tally XML downloaded.", "ok");
+}
+
+async function exportExcel() {
+  const py = state.py;
+  py.globals.set("TXNS_JSON", JSON.stringify(state.txns));
+  try {
+    await py.runPythonAsync("glue.export_excel(glue.json.loads(TXNS_JSON))");
+    const bytes = py.FS.readFile("/tmp/out.xlsx");
+    download(new Blob([bytes], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    }), "statement.xlsx");
+    setExportStatus("✅ Excel downloaded.", "ok");
+  } catch (err) {
+    setExportStatus(`Excel export failed: ${err.message || err}`, "error");
+  }
+}
+
+/* ------------------------------------------------------------------ events */
+document.querySelectorAll('input[name="locked"]').forEach((el) => {
+  el.addEventListener("change", () => {
+    $("passwordField").hidden = el.value !== "yes" || !el.checked;
+  });
+});
+
+$("infoBtn").addEventListener("click", () => {
+  const panel = $("infoPanel");
+  panel.hidden = !panel.hidden;
+});
+
+$("fileInput").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  state.file = file;
+  $("sample").value = "";
+  showFile(file.name, file.size);
+});
+
+const dropzone = $("dropzone");
+["dragenter", "dragover"].forEach((ev) =>
+  dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.add("dragover"); }));
+["dragleave", "drop"].forEach((ev) =>
+  dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.remove("dragover"); }));
+dropzone.addEventListener("drop", (e) => {
+  const file = e.dataTransfer.files[0];
+  if (!file) return;
+  state.file = file;
+  $("sample").value = "";
+  showFile(file.name, file.size);
+});
+
+$("sample").addEventListener("change", (e) => {
+  if (e.target.value) {
+    state.file = null;
+    $("fileInput").value = "";
+    $("fileInfo").textContent = `Sample: ${e.target.options[e.target.selectedIndex].text}`;
+  }
+});
+
+$("processBtn").addEventListener("click", processFile);
+$("applyBtn").addEventListener("click", applyEdits);
+$("xmlBtn").addEventListener("click", exportXml);
+$("xlsxBtn").addEventListener("click", exportExcel);
+$("tallyBtn").addEventListener("click", exportTally);
+
+init();

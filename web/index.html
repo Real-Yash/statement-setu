@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StatementSetu — Bank Statement Converter</title>
+  <meta name="description" content="Convert bank statement PDFs to XML and Excel entirely in your browser.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div>
+        <h1>StatementSetu</h1>
+        <p>Bank statement → verified XML / Excel. Runs entirely in your browser — no data leaves your device.</p>
+      </div>
+      <button id="infoBtn" class="icon-btn" title="How it works" aria-label="How it works">ℹ</button>
+    </header>
+
+    <div id="infoPanel" class="info-panel" hidden>
+      1. Choose a digital/text bank-statement PDF (or a sample). 2. Click
+      <strong>Extract → compare</strong>. 3. Check the table against the PDF on the
+      left; edit any cell and click <strong>Apply changes</strong>. 4. Download
+      Statement XML, Excel or Tally XML. Scanned statements are not supported in
+      the browser build.
+    </div>
+
+    <section class="section">
+      <h2>Upload</h2>
+      <div class="upload-grid">
+        <div id="dropzone" class="dropzone">
+          <div class="upload-icon">📄</div>
+          <label class="choose-btn" for="fileInput">Choose PDF</label>
+          <input id="fileInput" type="file" accept=".pdf,.png,.jpg,.jpeg" hidden>
+          <p class="hint">or drag &amp; drop a digital bank statement</p>
+        </div>
+        <div class="options">
+          <fieldset class="field">
+            <legend>Password protected?</legend>
+            <label class="radio"><input type="radio" name="locked" value="no" checked> No</label>
+            <label class="radio"><input type="radio" name="locked" value="yes"> Yes</label>
+          </fieldset>
+          <label class="field" id="passwordField" hidden>
+            PDF password
+            <input id="password" type="password" placeholder="Enter password" autocomplete="off">
+          </label>
+          <label class="field">
+            Or try a sample
+            <select id="sample">
+              <option value="">— none —</option>
+              <option value="samples/sample_digital.pdf">Sample 1 — digital PDF</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div id="fileInfo" class="file-info"></div>
+      <button id="processBtn" class="btn primary" disabled>Loading engine…</button>
+      <div id="status" class="status"></div>
+    </section>
+
+    <section class="section">
+      <h2>Compare &amp; correct</h2>
+      <p class="section-hint">Check each table row against the PDF. Edit a cell to fix it.</p>
+      <div class="workspace">
+        <div class="pane">
+          <h3>📄 Original PDF</h3>
+          <div id="pdfBox" class="pdf-box"><p class="empty">No document loaded</p></div>
+        </div>
+        <div class="pane">
+          <h3>🧾 Extracted data — editable</h3>
+          <div class="table-scroll">
+            <table id="txnTable">
+              <thead><tr>
+                <th>Date</th><th>Narration</th><th>Debit</th><th>Credit</th>
+                <th>Balance</th><th>Category</th>
+              </tr></thead>
+              <tbody><tr><td colspan="6" class="empty">No transactions yet</td></tr></tbody>
+            </table>
+          </div>
+          <div class="pane-actions">
+            <button id="applyBtn" class="btn primary small" disabled>Apply changes</button>
+            <details class="xml-details">
+              <summary>Show generated XML</summary>
+              <textarea id="xmlView" readonly spellcheck="false"></textarea>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>Export</h2>
+      <p class="section-hint">Downloads use the latest table values.</p>
+      <div class="export-row">
+        <button id="xmlBtn" class="btn primary" disabled>⬇️ Statement XML</button>
+        <button id="xlsxBtn" class="btn secondary" disabled>⬇️ Excel (.xlsx)</button>
+        <button id="tallyBtn" class="btn secondary" disabled>⬇️ Tally XML</button>
+      </div>
+      <div id="exportStatus" class="status"></div>
+    </section>
+
+    <footer>StatementSetu · client-side parsing with Pyodide · no server, no upload</footer>
+  </div>
+  <script src="https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

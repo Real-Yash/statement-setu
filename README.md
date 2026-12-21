@@ -152,6 +152,30 @@ sample), **2 · Compare & correct** (**Original PDF** on the left, editable
 raw XML is in the **Show generated XML** panel), and **3 · Download**
 (Statement XML, Excel, Tally XML — always from the latest table values).
 
+## Browser-only build (no backend)
+
+`web/` is a fully client-side version: the same parsing, validation and export
+modules run inside **Pyodide** (Python compiled to WebAssembly). The PDF never
+leaves the browser.
+
+```bash
+cd web
+python -m http.server 8000      # then open http://localhost:8000
+```
+
+- First load downloads the Pyodide runtime and a few pure-Python wheels
+  (`pdfminer.six`, `openpyxl`) from jsDelivr; later loads are cached.
+- The browser build supports **digital/text PDFs** and uses the deterministic
+  rules layer for categorization. Scanned statements and the MiniCPM vision/
+  text models are not available offline — use the Gradio app for those.
+- After changing any core module, run `python web/sync.py` to refresh the
+  copies in `web/python/` used by the static build.
+
+**Deploy:** `.github/workflows/deploy-pages.yml` publishes `web/` to GitHub
+Pages on every push to `main` (set Pages source to **GitHub Actions** once in
+repo settings). Any static host works too — e.g. connect the repo to
+**Cloudflare Pages** with build command empty and output directory `web`.
+
 ## Tests
 
 ```bash
